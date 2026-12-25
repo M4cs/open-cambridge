@@ -269,6 +269,9 @@
         text-decoration: underline;
         text-underline-offset: 2px;
       }
+      button.addressLink, button.addressLink:hover { all: unset; cursor: pointer; font-size: 12px; opacity: .75; text-decoration: underline dotted; text-underline-offset: 3px; }
+      button.addressLink:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+      #addressTip { position: fixed; inset: auto; margin: 0; padding: 8px 11px; border: 0; border-radius: 8px; background: #263752; color: white; font-size: 12px; line-height: 1.5; max-height: 220px; overflow: auto; box-shadow: 0 4px 16px #0004; }
       #walkEvidence .reviewRow { text-decoration: none; }
       #walkEvidence .reviewRow:first-child { margin-top: 0; }
       #detail #close {
@@ -777,7 +780,10 @@
         #search:not(:focus)::-webkit-search-cancel-button {display:none}
         #level button {padding-inline:6px}
       }
-    </style>
+          #trainTip {position:fixed;z-index:30;max-width:320px;pointer-events:none;background:#fffdf4f2;border:1px solid #c9c2ad;border-radius:9px;padding:9px 11px;box-shadow:0 6px 22px #0003;font:12px/1.35 system-ui,sans-serif;color:#1f2b2c}
+      #trainTip strong {display:block;font-size:13px;margin-bottom:3px}
+      #trainTip p {margin:3px 0 0;color:#4d5a5b}
+</style>
   </head>
   <body>
     <!-- A display-only filter. Leave the map, interface and linear reflections alone. -->
@@ -803,6 +809,7 @@
       aria-label="Three-dimensional Cambridge. Click to look around with the mouse and press Escape to release it, or drag on a touch screen. Use W, A, S and D to walk relative to the view, and the left and right arrow keys to turn. Click a building to inspect its sources."
     ></canvas>
     <div id="crosshair" aria-hidden="true" hidden></div>
+    <div id="trainTip" role="tooltip" hidden></div>
     <div id="backdrop"></div>
     <header>
       <div class="card" id="searchbox">
@@ -853,6 +860,9 @@
               <label><input id="grade" type="checkbox" checked> Film contrast</label>
               <label><input id="textures" type="checkbox" checked> Brick and clapboard detail</label>
               <label><input id="surfaces" type="checkbox" checked> Detailed street surfaces</label>
+              <label title="Live MBTA trains, updated every 15 seconds."><input id="trains" type="checkbox"> Live trains</label>
+              <label title="See the Red Line under the street."><input id="xray" type="checkbox"> Underground (X-ray)</label>
+              <label title="Live MBTA buses, updated every 15 seconds."><input id="buses" type="checkbox"> Live buses</label>
             </div>
             <div id="sceneSettings">
             <label>Quality <select id="placeQuality">
