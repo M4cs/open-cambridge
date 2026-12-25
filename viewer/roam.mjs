@@ -23,15 +23,29 @@ export function bearing(held, yaw) {
   return [(ahead * s + right * c) / n, (ahead * c - right * s) / n];
 }
 
-// A guided path offers only two ways to go. Pick the one nearer the pressed
-// direction, or 0 when that direction runs across the path.
+// On a scenic walk the camera faces a landmark, sometimes across a bend.
+// Use its authored heading for forward/back, and the overall path for strafing.
 export function alongPath(path, d, [dx, dy]) {
-  const a = path.sample(d - 0.5),
-    b = path.sample(d + 0.5),
-    x = b.x - a.x,
-    y = b.y - a.y,
+  const { yaw } = path.sample(d),
+    forward = dx * Math.sin(yaw) + dy * Math.cos(yaw);
+  if (Math.abs(forward) > 0.15) return Math.sign(forward);
+  const a = path.sample(0), b = path.sample(path.length),
+    x = b.x - a.x, y = b.y - a.y,
     dot = (x * dx + y * dy) / (Math.hypot(x, y) || 1);
   return Math.abs(dot) < 0.15 ? 0 : Math.sign(dot);
+}
+
+// Spend the step getting back to the street before advancing along it.
+// Sweep the entire return, even when a single button press spans a building.
+export function rejoin(walls, foot, rail, feet) {
+  const dx = rail.x - foot[0], dy = rail.y - foot[1],
+    dist = Math.hypot(dx, dy), budget = Math.abs(feet),
+    t = dist ? Math.min(1, budget / dist) : 0,
+    next = walls.move(...foot, dx * t, dy * t),
+    remaining = Math.hypot(rail.x - next[0], rail.y - next[1]);
+  if (remaining < 1e-5)
+    return { foot: null, feet: Math.sign(feet) * Math.max(0, budget - dist) };
+  return { foot: next, feet: 0, blocked: remaining >= dist - 1e-5 };
 }
 
 // Footprint records use rings of alternating east/north tenths of a foot.

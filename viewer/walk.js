@@ -15,7 +15,7 @@ import * as T from "three";
 import earcut from "earcut";
 import { createNavigator } from "./navigation.mjs";
 import { faster, followTurn, readPace, turnLabel, walkRate } from "./walking.mjs";
-import { alongPath, bearing, createWalls, look } from "./roam.mjs";
+import { alongPath, bearing, createWalls, look, rejoin } from "./roam.mjs";
 import { drawGround } from "./ground.js";
 import { materials, sky, clamp } from "./finishes.js";
 import { houses, ensureTiles, hasModel } from "./houses.js";
@@ -706,23 +706,24 @@ function turnToPath() {
 function step(feet) {
   if(placeBusy||localStep(feet))return;
   if (!$("turns").hidden) closeTurnMenu();
-  const prev = at(),
-    rail = nav.sample(pos);
-  if (pendingTurn) {
+  const prev = at();
+  if (state.roof) foot = null;
+  if (foot) {
+    const result = rejoin(walls, foot, nav.sample(pos), feet);
+    if (result.blocked) {
+      setWalk(false);
+      notice("Building in the way. Use WASD to go around it or tap the map to return to the street.");
+      return;
+    }
+    foot = result.foot;
+    feet = result.feet;
+  }
+  if (feet && pendingTurn) {
     const result = followTurn(nav, pos, feet, pendingTurn);
     pos = result.pos;
     pendingTurn = result.turn;
     if (!pendingTurn) clearTurn();
-  } else pos = nav.advance(pos, feet);
-  if (foot) {
-    // Ease back to the centerline when guided travel resumes.
-    const dx = foot[0] - rail.x,
-      dy = foot[1] - rail.y,
-      off = Math.hypot(dx, dy),
-      keep = off ? Math.max(0, 1 - (0.6 * Math.abs(feet)) / off) : 0,
-      road = nav.sample(pos);
-    foot = keep ? [road.x + dx * keep, road.y + dy * keep] : null;
-  }
+  } else if (feet) pos = nav.advance(pos, feet);
   const next = at();
   focusB = null;
   if (Math.hypot(next.x - prev.x, next.y - prev.y) < 0.0001) {
@@ -747,7 +748,9 @@ function roam(dir, feet) {
     if (!way) return;
     const { length } = localView.path,
       d = localView.d + way * feet;
+    const oldYaw = localView.sample().yaw;
     localView.d = clamp(d, 0, length);
+    state.yaw += localView.sample().yaw - oldYaw;
     if (d !== localView.d) notice("End of this path. Choose City streets to keep exploring.", 1700);
     dirty = true;
     return;
@@ -1302,8 +1305,13 @@ function controls() {
   const captured = () => document.pointerLockElement === canvas;
   // A mouse steers like a first-person game on the street. Touch, the roof view
   // and browsers that refuse the lock keep the drag controls below.
+  function captureUnavailable() {
+    capturing = false;
+    $("mouseLook").checked = false;
+    notice("Mouse capture unavailable. Drag to look around.");
+  }
   async function capture() {
-    if (!canvas.requestPointerLock) return;
+    if (!canvas.requestPointerLock) return captureUnavailable();
     capturing = true;
     try {
       // Raw input skips the pointer acceleration of the operating system.
@@ -1313,15 +1321,18 @@ function controls() {
       try {
         await canvas.requestPointerLock();
       } catch {
-        capturing = false;
+        captureUnavailable();
       }
     }
   }
-  document.addEventListener("pointerlockerror", () => (capturing = false));
+  document.addEventListener("pointerlockerror", () => {
+    if (!captured()) capturing = false;
+  });
   document.addEventListener("pointerlockchange", () => {
     capturing = false;
     pointer = null;
     $("crosshair").hidden = !captured();
+    if (!captured()) $("mouseLook").checked = false;
     if (captured()) notice("WASD to walk · Click a building for details · Esc to release the mouse");
   });
   document.addEventListener("mousemove", (e) => {
@@ -1340,7 +1351,7 @@ function controls() {
     }
     // Browsers reject pointer capture once a lock is pending, so take it first.
     canvas.setPointerCapture(e.pointerId);
-    if (e.pointerType === "mouse" && e.button === 0 && !state.roof) capture();
+    if ($("mouseLook").checked && e.pointerType === "mouse" && e.button === 0 && !state.roof) capture();
     pointer = [e.clientX, e.clientY, state.yaw, state.roof ? state.angle : state.tilt];
   };
   let hoverWait = 0;

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { alongPath, bearing, createWalls, look } from "./roam.mjs";
+import { alongPath, bearing, createWalls, look, rejoin } from "./roam.mjs";
 import { placeFor, promenade } from "./places.mjs";
 
 const close = (a, b) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 1e-6, a + " ≠ " + b));
@@ -55,4 +55,29 @@ test("a guided path runs whichever way the camera points", () => {
   assert.equal(alongPath(path, 20, bearing(keys("w"), yaw)), 1);
   assert.equal(alongPath(path, 20, bearing(keys("w"), yaw + Math.PI)), -1);
   assert.equal(alongPath(path, 20, bearing(keys("s"), yaw)), -1);
+});
+
+test("returning to Walk never steps through a building to reach a clear street", () => {
+  const walls = createWalls([block(square)]), rail = { x: 0, y: 0 };
+  for (const step of [100, 1]) {
+    let foot = [60, 0];
+    for (let i = 0; i < 10; i++) {
+      const result = rejoin(walls, foot, rail, step);
+      assert.equal(result.feet, 0);
+      assert.ok(result.foot[0] >= 52 - 1e-6);
+      foot = result.foot;
+    }
+    assert.equal(rejoin(walls, foot, rail, step).blocked, true);
+  }
+  assert.deepEqual(rejoin(walls, [3, 4], rail, -28), { foot: null, feet: -23 });
+});
+
+test("forward and reverse stay consistent through Central Square's first bend", () => {
+  const path = promenade(placeFor("central"));
+  for (let d = 0; d <= path.length; d += 0.5) {
+    const { yaw } = path.sample(d);
+    assert.equal(alongPath(path, d, bearing(keys("w"), yaw)), 1);
+    assert.equal(alongPath(path, d, bearing(keys("s"), yaw)), -1);
+    assert.equal(alongPath(path, d, bearing(keys("w"), yaw + Math.PI)), -1);
+  }
 });
