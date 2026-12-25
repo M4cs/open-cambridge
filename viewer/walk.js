@@ -13,6 +13,7 @@ import * as T from "three";
 import earcut from "earcut";
 import { createNavigator } from "./navigation.mjs";
 import { faster, followTurn, readPace, turnLabel, walkRate } from "./walking.mjs";
+import { alongPath, bearing, createWalls, look } from "./roam.mjs";
 import { drawGround } from "./ground.js";
 import { materials, sky, clamp } from "./finishes.js";
 import { houses, ensureTiles, hasModel } from "./houses.js";
@@ -62,6 +63,8 @@ let renderer,
   byId,
   byRow,
   pos,
+  foot = null, // [east, north] after leaving the mapped centerline
+  walls,
   ground,
   solids,
   trees,
@@ -96,7 +99,10 @@ let anchor = [Infinity, Infinity],
   lastStreet = "",
   lastUI = 0,
   shownMap;
-const at = () => nav.sample(pos);
+const at = () => {
+  const s = nav.sample(pos);
+  return foot ? { ...s, x: foot[0], y: foot[1] } : s;
+};
 function setup() {
   renderer = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
   renderer.setPixelRatio(Math.min(devicePixelRatio, innerWidth < 700 ? 1.45 : 1.55));
@@ -455,6 +461,7 @@ async function goPlace(place,onStreet=false,initial=false){
   $("cover").hidden=false;$("loading").textContent="Opening "+place.title+"…";
   state.roof=false;state.plain=false;selected=-1;focusB=null;chosen=null;
   pos=resume||streetEntry(nav,place);
+  if(!resume)foot=null;
   $("atlas").href="Cambridge.html";
   turnToPath();
   if(place.id==="alewife"&&!place.model&&!onStreet){
@@ -575,13 +582,23 @@ function turnToPath() {
 function step(feet) {
   if(placeBusy||localStep(feet))return;
   if (!$("turns").hidden) closeTurnMenu();
-  const prev = at();
+  const prev = at(),
+    rail = nav.sample(pos);
   if (pendingTurn) {
     const result = followTurn(nav, pos, feet, pendingTurn);
     pos = result.pos;
     pendingTurn = result.turn;
     if (!pendingTurn) clearTurn();
   } else pos = nav.advance(pos, feet);
+  if (foot) {
+    // Ease back to the centerline when guided travel resumes.
+    const dx = foot[0] - rail.x,
+      dy = foot[1] - rail.y,
+      off = Math.hypot(dx, dy),
+      keep = off ? Math.max(0, 1 - (0.6 * Math.abs(feet)) / off) : 0,
+      road = nav.sample(pos);
+    foot = keep ? [road.x + dx * keep, road.y + dy * keep] : null;
+  }
   const next = at();
   focusB = null;
   if (Math.hypot(next.x - prev.x, next.y - prev.y) < 0.0001) {
@@ -597,22 +614,51 @@ function step(feet) {
   if (Math.hypot(next.x - anchor[0], next.y - anchor[1]) > 155) loadBlock().catch(error);
   dirty = true;
 }
+// Held keys and the wheel move relative to the camera, not the street.
+const farthest = 700; // ft from any mapped street
+function roam(dir, feet) {
+  if (placeBusy) return;
+  if (localView) {
+    const way = alongPath(localView.path, localView.d, dir);
+    if (!way) return;
+    const { length } = localView.path,
+      d = localView.d + way * feet;
+    localView.d = clamp(d, 0, length);
+    if (d !== localView.d) notice("End of this path. Choose City streets to keep exploring.", 1700);
+    dirty = true;
+    return;
+  }
+  const s = at(),
+    from = state.roof && focusB ? focusB : [s.x, s.y],
+    step = [dir[0] * feet, dir[1] * feet];
+  const next = state.roof ? [from[0] + step[0], from[1] + step[1]] : walls.move(...from, ...step);
+  if (Math.hypot(next[0] - from[0], next[1] - from[1]) < 0.0001) return;
+  // Keep the nearest street current for its name, turns and guided travel.
+  const road = nav.nearest(...next, { dx: Math.sin(state.yaw), dy: Math.cos(state.yaw) });
+  if (road.dist > farthest && road.dist > nav.nearest(...from).dist) return;
+  clearTurn();
+  pos = road;
+  foot = next;
+  focusB = null;
+  closeDetails();
+  if (Math.hypot(next[0] - anchor[0], next[1] - anchor[1]) > 155) loadBlock().catch(error);
+  dirty = true;
+}
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.093);
   if(placeBusy){requestAnimationFrame(frame);return}
   if(localView?.animate(dt))dirty=true;
-  if (held.has("ArrowLeft") || held.has("a")) {
+  if (held.has("ArrowLeft")) {
     state.yaw -= 1.25 * dt;
     dirty = true;
   }
-  if (held.has("ArrowRight") || held.has("d")) {
+  if (held.has("ArrowRight")) {
     state.yaw += 1.25 * dt;
     dirty = true;
   }
-  const drive =
-    held.has("ArrowUp") || held.has("w") ? 1 : held.has("ArrowDown") || held.has("s") ? -1 : 0;
-  if (drive || state.auto)
-    step(dt * walkRate(state, drive));
+  const dir = bearing(held, state.yaw);
+  if (dir) roam(dir, dt * walkRate(state, 1));
+  else if (state.auto) step(dt * walkRate(state, 0));
   if (dirty) draw();
   requestAnimationFrame(frame);
 }
@@ -634,6 +680,8 @@ function updateLink() {
 function changeView(roof) {
   if (state.roof === roof) return;
   state.roof = roof;
+  if (roof && document.pointerLockElement) document.exitPointerLock();
+  if (!roof && foot && walls.inside(...foot)) foot = null;
   setWalk(false);
   $("street").classList.toggle("on", !roof);
   $("roof").classList.toggle("on", roof);
@@ -718,6 +766,7 @@ async function jump(i, initial = false, targetRow) {
   }
   focusB = [x, y];
   pos = targetPos(x, y, p[0]);
+  foot = null;
   if (i === home) {
     pos = nav.advance(nav.nearest(5855, -2447, { dx: 1, dy: 1 }), -30);
     x = 5899;
@@ -1061,9 +1110,50 @@ function controls() {
     if (!e.target.closest("#searchbox")) list.replaceChildren();
     if (!e.target.closest("#junction")) closeTurnMenu();
   });
-  let pointer;
+  let pointer,
+    capturing = false;
+  const captured = () => document.pointerLockElement === canvas;
+  // A mouse steers like a first-person game on the street. Touch, the roof view
+  // and browsers that refuse the lock keep the drag controls below.
+  async function capture() {
+    if (!canvas.requestPointerLock) return;
+    capturing = true;
+    try {
+      // Raw input skips the pointer acceleration of the operating system.
+      await canvas.requestPointerLock({ unadjustedMovement: true });
+    } catch {
+      capturing = true;
+      try {
+        await canvas.requestPointerLock();
+      } catch {
+        capturing = false;
+      }
+    }
+  }
+  document.addEventListener("pointerlockerror", () => (capturing = false));
+  document.addEventListener("pointerlockchange", () => {
+    capturing = false;
+    pointer = null;
+    $("crosshair").hidden = !captured();
+    if (captured()) notice("WASD to walk · Click a building for details · Esc to release the mouse");
+  });
+  document.addEventListener("mousemove", (e) => {
+    if (!captured() || state.roof || placeBusy) return;
+    Object.assign(state, look(state, e.movementX, e.movementY));
+    dirty = true;
+  });
   canvas.onpointerdown = (e) => {
+    if (captured()) {
+      if (e.button === 0) {
+        setWalk(false);
+        pick(innerWidth / 2, innerHeight / 2);
+        if (chosen) notice("Press Esc to use the building panel.");
+      }
+      return;
+    }
+    // Browsers reject pointer capture once a lock is pending, so take it first.
     canvas.setPointerCapture(e.pointerId);
+    if (e.pointerType === "mouse" && e.button === 0 && !state.roof) capture();
     pointer = [e.clientX, e.clientY, state.yaw, state.roof ? state.angle : state.tilt];
   };
   canvas.onpointermove = (e) => {
@@ -1076,7 +1166,7 @@ function controls() {
     dirty = true;
   };
   canvas.onpointerup = (e) => {
-    if (pointer && Math.hypot(e.clientX - pointer[0], e.clientY - pointer[1]) < 5) {
+    if (pointer && !capturing && Math.hypot(e.clientX - pointer[0], e.clientY - pointer[1]) < 5) {
       setWalk(false);
       pick(e.clientX, e.clientY);
     }
@@ -1089,7 +1179,10 @@ function controls() {
       e.preventDefault();
       setWalk(false);
       if (state.roof) state.range = clamp(state.range * Math.exp(e.deltaY * 0.002), 80, 480);
-      else step(clamp(-e.deltaY * 0.065, -24, 24));
+      else {
+        const feet = clamp(-e.deltaY * 0.065, -24, 24);
+        roam(bearing(new Set(["w"]), state.yaw), feet);
+      }
       dirty = true;
     },
     { passive: false },
@@ -1291,6 +1384,7 @@ function controls() {
     if (!pendingTurn) return;
     // Jump to the chosen street's entry node. Let Walk continue from there.
     pos = pendingTurn.pos;
+    foot = null;
     clearTurn();
     turnToPath();
     closeDetails();
@@ -1308,6 +1402,7 @@ function controls() {
       }
     }
     releasePlace();
+    foot = null;
     pos = nav.nearest(x, y, { dx: Math.sin(state.yaw), dy: Math.cos(state.yaw) });
     setWalk(false);
     turnToPath();
@@ -1336,6 +1431,7 @@ async function start() {
   for (const b of B) byId.set(b[0], byId.has(b[0]) ? null : b);
   byRow = new Map(B.map((b) => [b[4], b]));
   nav = createNavigator(streets.paths);
+  walls = createWalls(B);
   home = P.findIndex((p) => p[2] === "F_766939_2960510");
   $("loading").textContent = "Matching roof geometry to building footprints…";
   async function locate() {

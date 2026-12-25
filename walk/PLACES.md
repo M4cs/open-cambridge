@@ -1,6 +1,6 @@
 # Walking to a landmark
 
-Pick a place in [Walk](https://burhanazeem.github.io/open-cambridge/walk.html), search for it by name, or approach it along the city street network. Drag to look around. Use Walk or the arrow keys to move. Faster cycles through 1×, 2× and 4×, with an optional slower stroll in the guide. Turn lists connected streets ahead. Pick the turn you want, keep walking or use Go now. Next junction shows choices farther along your route.
+Pick a place in [Walk](https://burhanazeem.github.io/open-cambridge/walk.html), search for it by name, or approach it along the city street network. Click the view to look around with the mouse and press Esc to release it. On a touch screen, drag instead. Use WASD to move relative to the camera, the left and right arrow keys to turn, or Walk to follow the street. Faster cycles through 1×, 2× and 4×, with an optional slower stroll in the guide. Turn lists connected streets ahead. Pick the turn you want, keep walking or use Go now. Next junction shows choices farther along your route.
 
 | Place | What opens | Nearby street |
 | --- | --- | --- |
